@@ -17,7 +17,7 @@ const EcoGestaoView = lazy(() => import('./views/EcoGestaoView.jsx'));
 const UsuariosView = lazy(() => import('./views/UsuariosView.jsx'));
 const PerfilView = lazy(() => import('./views/PerfilView.jsx'));
 import LoginView from './views/LoginView.jsx';
-import { lerSessao, encerrarSessao } from './utils/sessao.js';
+import { lerSessao, encerrarSessao, conferirSessao, EVENTO_SESSAO_EXPIRADA } from './utils/sessao.js';
 import { aoMudarSessao } from './offline/index.js';
 import { ehOperacional, ehTransporteSomente, podeVerModulo } from './utils/permissoes.js';
 import { rotaInicialPorSetor } from './utils/sessao.js';
@@ -73,6 +73,19 @@ export default function App() {
       // A alternância continua válida nesta sessão mesmo sem armazenamento local.
     }
   }, [tema]);
+
+  // Volta para o login quando a sessao vence; confere ao abrir e ao voltar para o app.
+  useEffect(() => {
+    const expirou = () => setSessao(null);
+    const aoVoltar = () => { if (document.visibilityState === 'visible') conferirSessao(); };
+    window.addEventListener(EVENTO_SESSAO_EXPIRADA, expirou);
+    document.addEventListener('visibilitychange', aoVoltar);
+    conferirSessao();
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_EXPIRADA, expirou);
+      document.removeEventListener('visibilitychange', aoVoltar);
+    };
+  }, []);
 
   if (!sessao?.token) {
     return <LoginView onLogin={(s) => { setSessao(s); aoMudarSessao(); }} tema={tema}

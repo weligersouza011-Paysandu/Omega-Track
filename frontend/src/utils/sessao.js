@@ -81,10 +81,40 @@ export function rotaInicialPorSetor(usuario) {
 const ROTAS_SEM_FILTRO_CONTRATO = ['/api/login', '/api/contratos', '/api/upload'];
 const ehMaster = (u) => u?.tipo === 'ADMINISTRADOR' && u?.nivel === 'MASTER';
 
+// Sessao vencida: com o app parado por muito tempo o token expira e toda tela
+// passaria a falhar. Um 401 sozinho nao prova isso (ha rotas de administrador que
+// respondem 401 a um operacional logado), entao confirma numa rota que exige
+// apenas estar logado. Sem rede nada acontece: o modo offline continua valendo.
+export const EVENTO_SESSAO_EXPIRADA = 'omegatrack:sessao-expirada';
+const ROTA_CONFERE_SESSAO = '/api/contratos';
+let fetchSemInterceptar = null;
+let conferindo = null;
+
+export function conferirSessao() {
+  const token = lerSessao()?.token;
+  if (!token || !fetchSemInterceptar) return Promise.resolve();
+  conferindo ||= fetchSemInterceptar(ROTA_CONFERE_SESSAO, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+    .then((resp) => {
+      // Se alguem entrou de novo enquanto isso, a resposta e do token antigo.
+      if (resp.status !== 401 || lerSessao()?.token !== token) return;
+      encerrarSessao();
+      window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+    })
+    .catch(() => {})
+    .finally(() => { conferindo = null; });
+  return conferindo;
+}
+
 export function instalarAutenticacaoApi() {
   if (typeof window === 'undefined' || window.__omegaAuthFetch) return;
   const fetchBase = window.fetch.bind(window);
   window.__omegaAuthFetch = true;
+  fetchSemInterceptar = fetchBase;
+  const observar = async (promessa) => {
+    const resp = await promessa;
+    if (resp.status === 401) conferirSessao();
+    return resp;
+  };
   window.fetch = (input, init) => {
     try {
       const bruto = typeof input === 'string' ? input : (input?.url || '');
@@ -111,7 +141,7 @@ export function instalarAutenticacaoApi() {
             url.searchParams.set('contrato', selecionado);
             alvo = `${url.pathname}${url.search}`;
           }
-          if (opcoes.headers || alvo !== input) return fetchBase(alvo, opcoes);
+          return observar(opcoes.headers || alvo !== input ? fetchBase(alvo, opcoes) : fetchBase(input, init));
         }
       }
     } catch {
